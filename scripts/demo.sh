@@ -5,7 +5,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
-DEMO="${1:-/tmp/opencode/asm-demo}"
+DEMO="${1:-/tmp/asm-demo}"
 rm -rf "$DEMO"
 mkdir -p "$DEMO"
 

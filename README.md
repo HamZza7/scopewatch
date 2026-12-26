@@ -104,9 +104,9 @@ ASM_HTTP_ADDR=127.0.0.1:8080 \
 ASM_PG_DSN='postgres://postgres:asm_test@127.0.0.1:55432/asm?sslmode=disable' \
 ASM_REDIS_ADDR=127.0.0.1:56379 \
 ASM_API_TOKEN='replace-with-at-least-16-chars' \
-ASM_PUBKEYS_DIR=/tmp/opencode/asm-demo/keys \
-ASM_MANIFESTS_DIR=/tmp/opencode/asm-demo \
-ASM_LEDGER_PATH=/tmp/opencode/asm-demo/core-audit.jsonl \
+ASM_PUBKEYS_DIR=/tmp/asm-demo/keys \
+ASM_MANIFESTS_DIR=/tmp/asm-demo \
+ASM_LEDGER_PATH=/tmp/asm-demo/core-audit.jsonl \
 ASM_AST_SOCKET=/run/asm/ast.sock \
 ASM_ANNOTATOR_SOCKET=/run/asm/annotator.sock \
 ./bin/asm-core
@@ -212,13 +212,13 @@ cd deploy/docker
 cp .env.example .env      # replace every CHANGE_ME value; set a random ASM_API_TOKEN
 
 # On the host: create a signing key, sign a manifest, keep the private key offline.
-../../bin/asm-scopectl keygen --key-id prod1 --out-dir /tmp/opencode/asm-prod-keys
+../../bin/asm-scopectl keygen --key-id prod1 --out-dir /tmp/asm-prod-keys
 # Copy only the public key into ./data/keys and the signed manifest into ./data/manifests
 # with world-readable modes (the core container runs as UID 10001):
-install -m 0644 /tmp/opencode/asm-prod-keys/prod1.pub ./data/keys/
-../../bin/asm-scopectl sign --key /tmp/opencode/asm-prod-keys/prod1.key --key-id prod1 \
-  --in manifest.payload.json --out /tmp/opencode/prod1.signed.json
-install -m 0644 /tmp/opencode/prod1.signed.json ./data/manifests/prod1.json
+install -m 0644 /tmp/asm-prod-keys/prod1.pub ./data/keys/
+../../bin/asm-scopectl sign --key /tmp/asm-prod-keys/prod1.key --key-id prod1 \
+  --in manifest.payload.json --out /tmp/prod1.signed.json
+install -m 0644 /tmp/prod1.signed.json ./data/manifests/prod1.json
 
 docker compose up -d --build
 docker compose ps
@@ -556,23 +556,23 @@ cd services/llm-annotator && python3 -m llm_annotator.server --socket /run/asm-l
 
 ```bash
 # 1. Generate a signing key pair
-./bin/asm-scopectl keygen --key-id demo1 --out-dir /tmp/opencode/asm-demo/keys
+./bin/asm-scopectl keygen --key-id demo1 --out-dir /tmp/asm-demo/keys
 
 # 2. Sign a manifest payload
-./bin/asm-scopectl sign --key /tmp/opencode/asm-demo/keys/demo1.key --key-id demo1 \
+./bin/asm-scopectl sign --key /tmp/asm-demo/keys/demo1.key --key-id demo1 \
   --in manifest.payload.json --out manifest.signed.json
 
 # 3. Verify a signed manifest
-./bin/asm-scopectl verify --pubkeys /tmp/opencode/asm-demo/keys --in manifest.signed.json
+./bin/asm-scopectl verify --pubkeys /tmp/asm-demo/keys --in manifest.signed.json
 
 # 4. Authorize one connection and append the decision to the audit ledger
-./bin/asm-scopectl authorize --pubkeys /tmp/opencode/asm-demo/keys \
+./bin/asm-scopectl authorize --pubkeys /tmp/asm-demo/keys \
   --manifest manifest.signed.json --host 203.0.113.10 --port 443 --scheme https \
-  --session sess_demo --ledger /tmp/opencode/asm-demo/audit.jsonl \
-  --checkpoint /tmp/opencode/asm-demo/checkpoint.json
+  --session sess_demo --ledger /tmp/asm-demo/audit.jsonl \
+  --checkpoint /tmp/asm-demo/checkpoint.json
 
 # 5. Verify an audit ledger chain offline
-./bin/asm-ledger-verify --path /tmp/opencode/asm-demo/audit.jsonl
+./bin/asm-ledger-verify --path /tmp/asm-demo/audit.jsonl
 
 # 6. Apply database migrations only and exit
 ./bin/asm-core -migrate-only -pg-dsn 'postgres://postgres:asm_test@127.0.0.1:55432/asm?sslmode=disable'
