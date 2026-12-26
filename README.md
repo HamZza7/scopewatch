@@ -173,6 +173,11 @@ scans and findings still work; outbox rows stay unpublished.
 | `POST /v1/scans` | Queue scan `{manifest_id?, tenant_id?, target:{scheme,host,port,path?,method?}, skip_annotation?}` → `202` + `Location: /v1/scans/{id}`; `422 invalid_target`, `404 manifest_not_found`, `409 manifest_ambiguous`, `422 manifest_not_yet_valid`/`manifest_expired`/`target_out_of_scope` |
 | `GET /v1/scans` | Filters `status` (`queued/running/succeeded/failed`), `tenant_id`, pagination |
 | `GET /v1/scans/{id}` | Scan row including `result` once succeeded (probe, snapshot, diff, findings, graph, annotation summaries) |
+| `POST /v1/schedules` | Create a recurring scan `{manifest_id?, tenant_id?, target, skip_annotation?, interval_seconds}` (`interval_seconds >= 60`) → `201` + `Location: /v1/schedules/{id}`; same `target_out_of_scope`/manifest errors as `POST /v1/scans`, plus `422 invalid_interval` |
+| `GET /v1/schedules` | Filters `tenant_id`, pagination |
+| `GET /v1/schedules/{id}` | Schedule row; `404 schedule_not_found` |
+| `DELETE /v1/schedules/{id}` | Cancel a schedule → `204`; `404 schedule_not_found` |
+| `POST /v1/discover` | Run one on-demand active subdomain-discovery pass `{manifest_id?, tenant_id?}`: brute-forces the manifest's own in-scope base domains, records newly found in-scope hosts as assets with a confirmed finding, and queues a plain scan against each one. Synchronous, opt-in, and scope-gated exactly like every other scan (no domains in a CIDR-only manifest ⇒ discovers nothing). Same manifest-selection/validity errors as `POST /v1/scans`, plus `500 discovery_failed` |
 | `GET /v1/findings` | Filters `tenant_id`, `scan_id`, `severity` (`low/medium/high/critical`), `asset_id`, pagination |
 | `GET /v1/findings/{id}` | Finding with evidence JSON and annotation card/error |
 | `GET /v1/assets` | Filters `tenant_id`, `asset_type`, pagination; snapshot/observation counters |
