@@ -45,7 +45,7 @@ if [[ -n "${ASM_E2E_WORKDIR:-}" ]]; then
   rm -rf "$WORK"
   mkdir -p "$WORK"
 else
-  WORK="$(mktemp -d /tmp/opencode/asm-e2e.XXXXXX)"
+  WORK="$(mktemp -d "${TMPDIR:-/tmp}/asm-e2e.XXXXXX")"
 fi
 mkdir -p "$WORK/bin" "$WORK/keys" "$WORK/manifests" "$WORK/run"
 
