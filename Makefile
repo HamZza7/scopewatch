@@ -20,7 +20,12 @@ build:
 test: test-go test-python test-boundary
 
 test-go:
-	GOPROXY=$(GOPROXY) $(GO) test ./... -count=1
+	# -p 1: several packages run integration tests against the same live
+	# Postgres/Redis, including ones that scan/drain the shared outbox
+	# table rather than a tenant-scoped slice of it; running packages in
+	# parallel (go test's default) can let one package's writes race into
+	# another package's assertions against that shared state.
+	GOPROXY=$(GOPROXY) $(GO) test -p 1 ./... -count=1
 
 test-python:
 	cd services/ast-analyzer && python3 -m unittest discover -s tests

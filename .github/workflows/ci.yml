@@ -70,11 +70,17 @@ jobs:
       - name: go build
         run: go build ./...
 
+      # -p 1: several packages run integration tests against the same live
+      # Postgres/Redis (ASM_TEST_PG_DSN/ASM_TEST_REDIS_ADDR), including ones
+      # that intentionally scan/drain the whole shared outbox table rather
+      # than a tenant-scoped slice of it. `go test ./...` otherwise runs
+      # packages in parallel by default, which lets one package's writes
+      # race into another package's assertions against that shared state.
       - name: go test
-        run: go test ./... -count=1
+        run: go test -p 1 ./... -count=1
 
       - name: go test -race
-        run: go test -race ./internal/... ./pkg/... -count=1
+        run: go test -p 1 -race ./internal/... ./pkg/... -count=1
 
       - name: End-to-end live flow
         run: bash scripts/e2e.sh
