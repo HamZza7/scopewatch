@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://asm.local/schemas/audit_ledger_entry.schema.json",
+  "title": "ASM Audit Ledger Entry v1",
+  "description": "One immutable record in the hash-chained audit ledger. hash = hex(SHA-256(canonical JSON of all fields except hash)).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "seq",
+    "timestamp",
+    "prev_hash",
+    "hash",
+    "event_type"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "prev_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "event_type": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "actor": {
+      "type": "string"
+    },
+    "manifest_id": {
+      "type": "string"
+    },
+    "manifest_hash": {
+      "type": "string"
+    },
+    "session_id": {
+      "type": "string"
+    },
+    "decision_id": {
+      "type": "string"
+    },
+    "payload": {
+      "description": "Canonicalized event payload (any JSON value)."
+    }
+  }
+}

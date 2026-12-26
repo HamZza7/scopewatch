@@ -1,0 +1,10 @@
+# Keep the build context small and never send operator secrets/state to the
+# Docker daemon. Runtime files are mounted or injected at container start.
+.git
+bin
+deploy/docker/.env
+deploy/docker/data
+scripts
+test
+**/__pycache__
+**/*.pyc

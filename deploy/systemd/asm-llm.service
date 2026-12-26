@@ -1,0 +1,65 @@
+[Unit]
+Description=ASM LLM Annotator (kernel-isolated, AF_UNIX only)
+Documentation=file:/opt/asm/docs/runbooks/kernel-isolation.md
+After=network.target
+ConditionPathExists=/opt/asm/venv/bin/python
+
+[Service]
+Type=simple
+User=asm-llm
+Group=asm
+SupplementaryGroups=
+UMask=0007
+WorkingDirectory=/opt/asm/services/llm-annotator
+ExecStart=/opt/asm/venv/bin/python -m llm_annotator.server --socket /run/asm-llm/llm.sock
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=10s
+KillSignal=SIGTERM
+RuntimeDirectory=asm-llm
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+ReadWritePaths=/run/asm-llm
+
+# --- Kernel-enforced network isolation ---
+# Python cannot create INET sockets or reach any target/LLM endpoint directly.
+# External LLM provider calls must go through the Go egress broker over AF_UNIX.
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+
+# --- Capability and privilege hardening ---
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProcSubset=pid
+ProtectProc=invisible
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+# --- Filesystem and resource caps ---
+ReadOnlyPaths=/var/lib/asm/sessions
+InaccessiblePaths=/var/lib/asm/ledger /var/lib/asm/keys /var/lib/postgresql /var/lib/redis /etc/asm/secrets
+MemoryMax=512M
+MemorySwapMax=0
+TasksMax=64
+LimitNOFILE=1024
+
+[Install]
+WantedBy=multi-user.target

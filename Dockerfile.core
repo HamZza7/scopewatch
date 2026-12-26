@@ -1,0 +1,43 @@
+# syntax=docker/dockerfile:1.7
+# scopewatch core image: HTTP API, scan workers, outbox relay/consumer.
+FROM golang:1.26-bookworm AS build
+
+WORKDIR /src
+ENV CGO_ENABLED=0 GOOS=linux
+
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY cmd ./cmd
+COPY internal ./internal
+COPY pkg ./pkg
+COPY migrations ./migrations
+
+RUN go build -trimpath -ldflags="-s -w" -o /out/asm-core ./cmd/asm-core \
+ && go build -trimpath -ldflags="-s -w" -o /out/asm-ledger-verify ./cmd/asm-ledger-verify \
+ && go build -trimpath -ldflags="-s -w" -o /out/asm-scopectl ./cmd/asm-scopectl
+
+FROM debian:bookworm-slim
+
+# ca-certificates is required for HTTPS probes; curl is used only by the
+# container healthcheck against the local /readyz endpoint.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl \
+ && rm -rf /var/lib/apt/lists/* \
+ && install -d -m 0755 /usr/local/bin \
+ && install -d -m 0750 -o 10001 -g 10001 /var/lib/asm /var/lib/asm/ledger /var/lib/asm/keys /var/lib/asm/manifests \
+ && install -d -m 0770 -o 10001 -g 10001 /run/asm
+
+COPY --from=build /out/asm-core /usr/local/bin/asm-core
+COPY --from=build /out/asm-ledger-verify /usr/local/bin/asm-ledger-verify
+COPY --from=build /out/asm-scopectl /usr/local/bin/asm-scopectl
+
+# Run as a fixed numeric non-root identity shared with the Python service
+# images (10001:10001) so the AF_UNIX socket volume has one consistent owner.
+USER 10001:10001
+
+EXPOSE 8080
+HEALTHCHECK --interval=15s --timeout=3s --start-period=20s --retries=5 \
+  CMD curl -fsS http://127.0.0.1:8080/readyz >/dev/null || exit 1
+
+ENTRYPOINT ["/usr/local/bin/asm-core"]

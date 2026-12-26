@@ -1,0 +1,12 @@
+#!/usr/sbin/nft -f
+# Defense-in-depth policy for an empty/isolated namespace (Python services).
+# PrivateNetwork=yes already removes every interface except loopback; this
+# ruleset additionally drops all non-loopback output and is loaded inside the
+# service namespace (or applied via ExecStartPre by a privileged wrapper).
+
+table inet asm_isolated {
+    chain output {
+        type filter hook output priority 0; policy drop;
+        oifname "lo" accept
+    }
+}

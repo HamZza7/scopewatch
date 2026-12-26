@@ -1,0 +1,46 @@
+#!/usr/sbin/nft -f
+# ASM egress namespace policy — load inside netns-egress ONLY.
+#
+# This is the sole namespace permitted to reach target networks. Policy:
+#   * default drop for all output
+#   * allow loopback and established/related return traffic
+#   * allow internal DNS/PostgreSQL/Redis only at pinned internal addresses
+#   * deny cloud metadata, link-local, loopback, multicast and reserved ranges
+#   * permit TCP 80/443 ONLY to IPv4/IPv6 addresses present in the target sets
+#
+# The target_v4 / target_v6 interval+timeout sets are populated by the narrow
+# privileged helper asm-netd after a Scope Gate ConnectGrant is issued; each
+# element receives a timeout no longer than the grant expiry. If asm-netd is
+# unavailable, the sets stay empty and egress fails closed.
+
+table inet asm_egress {
+    set target_v4 {
+        type ipv4_addr
+        flags interval,timeout
+    }
+    set target_v6 {
+        type ipv6_addr
+        flags interval,timeout
+    }
+
+    chain output {
+        type filter hook output priority 0; policy drop;
+
+        oifname "lo" accept
+        ct state established,related accept
+
+        # Internal service network (specific addresses/ports only).
+        ip daddr 10.200.10.10 tcp dport 5432 accept
+        ip daddr 10.200.10.11 tcp dport 6379 accept
+        ip daddr 10.200.10.2 udp dport 53 accept
+        ip daddr 10.200.10.2 tcp dport 53 accept
+
+        # Never reachable, even if a compromised process or manifest asks.
+        ip daddr { 0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } drop
+        ip6 daddr { ::/128, ::1/128, fe80::/10, ff00::/8 } drop
+
+        # Gate-approved pinned IPs only, TCP 80/443 only.
+        ip daddr @target_v4 tcp dport { 80, 443 } accept
+        ip6 daddr @target_v6 tcp dport { 80, 443 } accept
+    }
+}

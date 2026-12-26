@@ -1,0 +1,28 @@
+# Build output and local Python caches
+/bin/
+__pycache__/
+*.py[cod]
+
+# Operator secrets and runtime state (Compose deployment)
+deploy/docker/.env
+deploy/docker/data/keys/*
+!deploy/docker/data/keys/.gitkeep
+deploy/docker/data/manifests/*
+!deploy/docker/data/manifests/.gitkeep
+deploy/docker/data/ledger/*
+!deploy/docker/data/ledger/.gitkeep
+
+# Local test artifacts
+*.out
+coverage.*
+
+# Editors / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# This repo's own sandbox-only local build workaround (never commit)
+review.mod
+review.sum
+/deps/

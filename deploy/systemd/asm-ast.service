@@ -1,0 +1,67 @@
+[Unit]
+Description=ASM AST/SourceMap Analyzer (kernel-isolated, AF_UNIX only)
+Documentation=file:/opt/asm/docs/runbooks/kernel-isolation.md
+After=network.target
+ConditionPathExists=/opt/asm/venv/bin/python
+
+[Service]
+Type=simple
+User=asm-ast
+Group=asm
+SupplementaryGroups=
+UMask=0007
+WorkingDirectory=/opt/asm/services/ast-analyzer
+ExecStart=/opt/asm/venv/bin/python -m ast_analyzer.server --socket /run/asm-ast/ast.sock
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=10s
+KillSignal=SIGTERM
+RuntimeDirectory=asm-ast
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+ReadWritePaths=/run/asm-ast
+
+# --- Kernel-enforced network isolation (never rely on application code) ---
+# PrivateNetwork=yes creates a fresh network namespace with only loopback.
+# There is no route, no veth, no external interface, and no inherited sockets.
+PrivateNetwork=yes
+# Kernel seccomp filter rejects creation of AF_INET/AF_INET6/AF_PACKET sockets.
+# Only AF_UNIX (filesystem gRPC socket) remains available.
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+
+# --- Capability and privilege hardening ---
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProcSubset=pid
+ProtectProc=invisible
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+# --- Filesystem and resource caps ---
+ReadOnlyPaths=/var/lib/asm/sessions
+InaccessiblePaths=/var/lib/asm/ledger /var/lib/asm/keys /var/lib/postgresql /var/lib/redis /etc/asm/secrets
+MemoryMax=512M
+MemorySwapMax=0
+TasksMax=64
+LimitNOFILE=1024
+
+[Install]
+WantedBy=multi-user.target

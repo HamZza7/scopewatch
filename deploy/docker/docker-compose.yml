@@ -1,0 +1,215 @@
+# ASM & Reconnaissance Framework — local production-style stack.
+#
+# Usage (from deploy/docker):
+#   cp .env.example .env        # replace every CHANGE_ME value
+#   # put <key_id>.pub files in ./data/keys and signed *.json manifests in ./data/manifests
+#   docker compose up -d --build
+#   curl -fsS http://127.0.0.1:8080/readyz
+#
+# Every published port is bound to 127.0.0.1. Only core, postgres, redis and
+# prometheus are attached to the Compose network; the AST analyzer and LLM
+# annotator have network_mode: none and can only be reached through the shared
+# AF_UNIX volume. Keys and manifests are mounted read-only. The one-shot `init`
+# service fixes volume/directory ownership and read permissions before the
+# unprivileged services (UID/GID 10001) start.
+
+name: scopewatch
+
+services:
+  # One-shot ownership initializer for the shared socket volume and the
+  # bind-mounted audit ledger directory. Runs as root only for chown/chmod.
+  init:
+    image: asm-core:local
+    build:
+      context: ../..
+      dockerfile: Dockerfile.core
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        mkdir -p /run/asm /var/lib/asm/ledger
+        chown 10001:10001 /run/asm /var/lib/asm/ledger
+        chmod 0770 /run/asm
+        chmod 0750 /var/lib/asm/ledger
+        # Keys and signed manifests are public material but are often copied
+        # with a restrictive umask; the core runs as UID 10001 and must be able
+        # to read them.
+        chmod -R a+rX /var/lib/asm/keys /var/lib/asm/manifests
+    volumes:
+      - asm_run:/run/asm
+      - ./data/ledger:/var/lib/asm/ledger
+      - ./data/keys:/var/lib/asm/keys
+      - ./data/manifests:/var/lib/asm/manifests
+    restart: "no"
+
+  postgres:
+    image: apache/age:release_PG16_1.6.0
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/docker/.env}
+      POSTGRES_DB: ${POSTGRES_DB:-asm}
+    volumes:
+      - asm_pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${ASM_POSTGRES_PORT:-55432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in deploy/docker/.env}
+      # Used by the redis-cli healthcheck below (avoids -a on the command line).
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?set REDIS_PASSWORD in deploy/docker/.env}
+    command:
+      - sh
+      - -c
+      - exec redis-server --appendonly yes --appendfsync everysec --save 60 1 --requirepass "$$REDIS_PASSWORD"
+    volumes:
+      - asm_redisdata:/data
+    ports:
+      - "127.0.0.1:${ASM_REDIS_PORT:-56379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+  ast-analyzer:
+    image: asm-ast-analyzer:local
+    build:
+      context: ../..
+      dockerfile: services/ast-analyzer/Dockerfile
+    restart: unless-stopped
+    init: true
+    user: "10001:10001"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    pids_limit: 64
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    stop_grace_period: 10s
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    volumes:
+      - asm_run:/run/asm
+
+  llm-annotator:
+    image: asm-llm-annotator:local
+    build:
+      context: ../..
+      dockerfile: services/llm-annotator/Dockerfile
+    restart: unless-stopped
+    init: true
+    user: "10001:10001"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    pids_limit: 64
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    stop_grace_period: 10s
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    volumes:
+      - asm_run:/run/asm
+
+  core:
+    image: asm-core:local
+    build:
+      context: ../..
+      dockerfile: Dockerfile.core
+    restart: unless-stopped
+    init: true
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    pids_limit: 256
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    stop_grace_period: 30s
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ast-analyzer:
+        condition: service_started
+      llm-annotator:
+        condition: service_started
+    environment:
+      ASM_HTTP_ADDR: 0.0.0.0:8080
+      ASM_PG_DSN: ${ASM_PG_DSN:?set ASM_PG_DSN in deploy/docker/.env}
+      ASM_REDIS_ADDR: redis:6379
+      ASM_REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in deploy/docker/.env}
+      ASM_EVENT_STREAM: ${ASM_EVENT_STREAM:-asm:events}
+      ASM_DLQ_STREAM: ${ASM_DLQ_STREAM:-asm:events:dlq}
+      ASM_CONSUMER_GROUP: ${ASM_CONSUMER_GROUP:-asm-core}
+      ASM_API_TOKEN: ${ASM_API_TOKEN:?set ASM_API_TOKEN (min 16 chars) in deploy/docker/.env}
+      ASM_PUBKEYS_DIR: /var/lib/asm/keys
+      ASM_MANIFESTS_DIR: /var/lib/asm/manifests
+      ASM_LEDGER_PATH: /var/lib/asm/ledger/audit.jsonl
+      ASM_LEDGER_CHECKPOINT: /var/lib/asm/ledger/audit.checkpoint.json
+      ASM_AST_SOCKET: /run/asm/ast.sock
+      ASM_ANNOTATOR_SOCKET: /run/asm/annotator.sock
+      ASM_WORKERS: ${ASM_WORKERS:-2}
+      ASM_SCAN_POLL_INTERVAL: ${ASM_SCAN_POLL_INTERVAL:-500ms}
+      ASM_MAX_SCAN_ATTEMPTS: ${ASM_MAX_SCAN_ATTEMPTS:-4}
+      ASM_RETENTION_INTERVAL: ${ASM_RETENTION_INTERVAL:-1h}
+      ASM_RETENTION_MAX_AGE: ${ASM_RETENTION_MAX_AGE:-720h}
+      ASM_RETENTION_KEEP_LAST: ${ASM_RETENTION_KEEP_LAST:-10}
+      ASM_LOG_LEVEL: ${ASM_LOG_LEVEL:-info}
+      ASM_SHUTDOWN_GRACE: ${ASM_SHUTDOWN_GRACE:-15s}
+    volumes:
+      - asm_run:/run/asm
+      - ./data/keys:/var/lib/asm/keys:ro
+      - ./data/manifests:/var/lib/asm/manifests:ro
+      - ./data/ledger:/var/lib/asm/ledger
+    ports:
+      - "127.0.0.1:${ASM_HTTP_PORT:-8080}:8080"
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    volumes:
+      - ../prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - asm_promdata:/prometheus
+    ports:
+      - "127.0.0.1:${ASM_PROMETHEUS_PORT:-9090}:9090"
+    depends_on:
+      - core
+
+volumes:
+  asm_pgdata:
+  asm_redisdata:
+  asm_run:
+  asm_promdata:

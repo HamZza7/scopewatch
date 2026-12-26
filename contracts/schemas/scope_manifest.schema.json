@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://asm.local/schemas/scope_manifest.schema.json",
+  "title": "ASM Scope Manifest Payload v1",
+  "description": "Canonical payload signed by an Ed25519 key. The signature covers the RFC 8785 canonical JSON serialization of this object.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "manifest_id",
+    "tenant_id",
+    "issued_at",
+    "not_before",
+    "expires_at",
+    "sequence",
+    "scope",
+    "limits"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "manifest_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9._:-]+$"
+    },
+    "tenant_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9._:-]+$"
+    },
+    "issued_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "not_before": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "expires_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "scope": {
+      "$ref": "#/$defs/scope"
+    },
+    "limits": {
+      "$ref": "#/$defs/limits"
+    }
+  },
+  "$defs": {
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "domains",
+        "cidrs",
+        "ports",
+        "schemes"
+      ],
+      "properties": {
+        "domains": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253,
+            "description": "Exact hostname (example.com) or wildcard (*.example.com). Matched after canonicalization (IDNA/Punycode, lowercase, NFC, trailing dot stripped)."
+          }
+        },
+        "cidrs": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "description": "Canonical CIDR with no host bits set, e.g. 203.0.113.0/24 or 2606:4700:4700::/48."
+          }
+        },
+        "exclude_domains": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253,
+            "description": "Exact hostname or wildcard (*.sub.example.com) carved out of domains/cidrs. An exclusion always wins over any inclusion, however it matched."
+          }
+        },
+        "ports": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          }
+        },
+        "schemes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "http",
+              "https"
+            ]
+          }
+        }
+      },
+      "anyOf": [
+        {
+          "properties": {
+            "domains": {
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "properties": {
+            "cidrs": {
+              "minItems": 1
+            }
+          }
+        }
+      ]
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "max_rps_per_host",
+        "max_total_rps",
+        "max_concurrent_per_host",
+        "max_concurrent_total",
+        "max_session_duration_seconds"
+      ],
+      "properties": {
+        "max_rps_per_host": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 10
+        },
+        "max_total_rps": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 200
+        },
+        "max_concurrent_per_host": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8
+        },
+        "max_concurrent_total": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 128
+        },
+        "max_session_duration_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,233 @@
+# Prometheus alert rules for the ASM & Reconnaissance Framework Go core.
+#
+# All metrics are exported by internal/observability.Metrics; scrape any
+# component that embeds it via Handler(). The tests in
+# internal/observability/observability_test.go assert that every asm_* metric
+# referenced here is exported by Metrics.
+groups:
+  - name: scopewatch-core
+    rules:
+      # --- Scope Gate -------------------------------------------------------
+      - alert: ASMGateAuditFailures
+        expr: increase(asm_gate_audit_failures_total[5m]) > 0
+        labels:
+          severity: critical
+          component: scope-gate
+        annotations:
+          summary: "Scope Gate audit ledger writes are failing"
+          description: >-
+            The Scope Gate could not durably write one or more decisions to the
+            audit ledger. Allow decisions are fail-closed. Check ledger disk
+            space, permissions, lock contention and chain integrity now.
+
+      - alert: ASMGateDenyRatioHigh
+        expr: |
+          (
+            sum(rate(asm_gate_decisions_total{outcome="deny"}[5m]))
+            /
+            clamp_min(sum(rate(asm_gate_decisions_total[5m])), 1e-9)
+          ) > 0.5
+          and
+          sum(rate(asm_gate_decisions_total[5m])) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+          component: scope-gate
+        annotations:
+          summary: "More than half of Scope Gate decisions are denied"
+          description: >-
+            Over 50% of Scope Gate decisions have been denied for 10 minutes.
+            Inspect asm_gate_decisions_total by reason for manifest drift,
+            rate limiting, or an unexpected scope change.
+
+      - alert: ASMGateLatencyHigh
+        expr: |
+          histogram_quantile(
+            0.99,
+            sum by (le) (rate(asm_gate_authorize_duration_seconds_bucket[5m]))
+          ) > 0.25
+        for: 5m
+        labels:
+          severity: warning
+          component: scope-gate
+        annotations:
+          summary: "Scope Gate p99 authorization latency above 250ms"
+          description: >-
+            AuthorizeConnect p99 latency has exceeded 250ms for 5 minutes.
+            Check audit ledger fsync latency, resolver latency and limiter
+            contention.
+
+      # --- Store / Retention / Graph ---------------------------------------
+      - alert: ASMRetentionRunFailed
+        expr: increase(asm_store_retention_runs_total{status="failed"}[1h]) > 0
+        labels:
+          severity: warning
+          component: pgstore
+        annotations:
+          summary: "Snapshot retention run failed"
+          description: >-
+            At least one retention run failed in the last hour. Check
+            PostgreSQL connectivity, locks and disk space. Snapshots are not
+            being pruned while runs fail.
+
+      - alert: ASMRetentionDeletedAnomaly
+        expr: |
+          increase(asm_store_retention_deleted_snapshots_total[1h])
+          /
+          clamp_min(sum(increase(asm_store_retention_runs_total{status="completed"}[1h])), 1e-9)
+          > 10000
+        for: 0m
+        labels:
+          severity: warning
+          component: pgstore
+        annotations:
+          summary: "Retention deleted an unusually large number of snapshots"
+          description: >-
+            More than 10000 snapshots per completed retention run were deleted
+            on average over the last hour. Verify retention policy MaxAge and
+            KeepLast settings before the next run.
+
+      - alert: ASMSnapshotDedupRatioHigh
+        expr: |
+          (
+            sum(rate(asm_store_snapshots_recorded_total{result="deduplicated"}[30m]))
+            /
+            clamp_min(sum(rate(asm_store_snapshots_recorded_total[30m])), 1e-9)
+          ) > 0.99
+          and
+          sum(rate(asm_store_snapshots_recorded_total[30m])) > 1
+        for: 30m
+        labels:
+          severity: info
+          component: pgstore
+        annotations:
+          summary: "Nearly all recorded snapshots are duplicates"
+          description: >-
+            More than 99% of snapshots recorded over 30 minutes were
+            deduplicated. This may be normal for stable assets, but could also
+            indicate collectors are not observing changing state or are stuck
+            on the same input.
+
+      - alert: ASMGraphBudgetRejections
+        expr: increase(asm_graph_budget_rejections_total[15m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: pgstore
+        annotations:
+          summary: "Graph writes are being rejected by tenant budgets"
+          description: >-
+            UpsertNode or UpsertEdge hit a per-tenant graph budget in the last
+            15 minutes. Inspect the operation label and either raise the budget
+            or investigate runaway graph growth.
+
+      # --- Outbox / Streams -------------------------------------------------
+      - alert: ASMOutboxRelayErrors
+        expr: increase(asm_outbox_relay_errors_total[5m]) > 0
+        labels:
+          severity: critical
+          component: outbox
+        annotations:
+          summary: "Outbox relay failed to publish events"
+          description: >-
+            The outbox relay encountered errors publishing to Redis Streams.
+            Events remain in PostgreSQL and will be retried, but downstream
+            consumers are lagging. Check Redis connectivity and memory.
+
+      - alert: ASMOutboxPublishStalled
+        expr: |
+          increase(asm_outbox_published_total[15m]) == 0
+          and
+          increase(asm_outbox_relay_errors_total[15m]) == 0
+          and
+          sum(rate(asm_gate_decisions_total{outcome="allow"}[15m])) > 0
+        for: 15m
+        labels:
+          severity: warning
+          component: outbox
+        annotations:
+          summary: "Outbox published nothing while Gate allowed traffic"
+          description: >-
+            The Scope Gate allowed connections over the last 15 minutes but the
+            outbox relay published zero events and reported no errors. Check
+            whether the relay is running and whether outbox rows are pending.
+
+      - alert: ASMStreamDeadLetters
+        expr: increase(asm_stream_events_consumed_total{result="dead_lettered"}[5m]) > 0
+        labels:
+          severity: warning
+          component: streams
+        annotations:
+          summary: "Stream events are being dead-lettered"
+          description: >-
+            One or more events exhausted retries and were moved to the
+            dead-letter stream (asm:events:dlq). Inspect the dead_letter
+            envelope and the consumer_group label, then replay after fixing
+            the handler.
+
+      - alert: ASMStreamConsumerErrors
+        expr: increase(asm_stream_errors_total[5m]) > 0
+        for: 2m
+        labels:
+          severity: warning
+          component: streams
+        annotations:
+          summary: "Stream consumer handler or transport errors"
+          description: >-
+            A stream consumer group is recording handler or transport errors.
+            Check Redis connectivity, PostgreSQL availability and the
+            consumer_group label.
+
+      - alert: ASMStreamNoEventsConsumed
+        expr: |
+          increase(asm_stream_events_consumed_total[30m]) == 0
+          and
+          increase(asm_outbox_published_total[30m]) > 0
+        for: 30m
+        labels:
+          severity: warning
+          component: streams
+        annotations:
+          summary: "Events are published to streams but none are consumed"
+          description: >-
+            The outbox published events over the last 30 minutes but no stream
+            consumer group processed or dead-lettered anything. Check that
+            consumers are running and reading the configured stream.
+
+      # --- Scan workers -----------------------------------------------------
+      - alert: ASMScanFailureRateHigh
+        expr: |
+          (
+            sum(rate(asm_scan_jobs_finished_total{status="failed"}[15m]))
+            /
+            clamp_min(sum(rate(asm_scan_jobs_finished_total[15m])), 1e-9)
+          ) > 0.25
+          and
+          sum(rate(asm_scan_jobs_finished_total[15m])) > 0.05
+        for: 15m
+        labels:
+          severity: warning
+          component: core-worker
+        annotations:
+          summary: "More than 25% of scan jobs are failing"
+          description: >-
+            Scan jobs are finishing in the failed state at a sustained rate.
+            Inspect public.scans.error_code for scope_denied, probe_failed,
+            resolve_failed, manifest_expired or storage_error causes.
+
+      - alert: ASMScanDurationHigh
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(asm_scan_duration_seconds_bucket[5m]))
+          ) > 30
+        for: 10m
+        labels:
+          severity: warning
+          component: core-worker
+        annotations:
+          summary: "Scan job p95 duration above 30s"
+          description: >-
+            End-to-end scan p95 duration exceeded 30 seconds for 10 minutes.
+            Check Scope Gate rate limiting, target latency, PostgreSQL
+            contention and stuck probe timeouts.

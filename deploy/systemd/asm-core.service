@@ -1,0 +1,64 @@
+[Unit]
+Description=ASM & Reconnaissance Framework Core (API, scan workers, outbox relay/consumer)
+Documentation=file:/opt/asm/README.md
+After=network-online.target postgresql.service redis.service asm-ast.service asm-llm.service
+Wants=network-online.target asm-ast.service asm-llm.service
+
+[Service]
+Type=simple
+User=asm-core
+Group=asm
+SupplementaryGroups=
+UMask=0007
+WorkingDirectory=/opt/asm
+# Put ASM_PG_DSN, ASM_API_TOKEN, ASM_REDIS_PASSWORD and the remaining ASM_*
+# settings in a root-owned 0640 file (see asm-core.env.example).
+EnvironmentFile=/etc/asm/core.env
+ExecStart=/opt/asm/bin/asm-core
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=30s
+KillSignal=SIGTERM
+
+# --- Hardening -----------------------------------------------------------
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProcSubset=pid
+ProtectProc=invisible
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+# The core needs outbound TCP for probes and PostgreSQL/Redis, DNS over UDP/TCP
+# and AF_UNIX for the two agent sockets. It never listens on a Unix socket.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+# The core is the only component allowed to write the audit ledger. Keys and
+# manifests are read-only; the Python runtime sockets are read-only to it.
+ReadWritePaths=/var/lib/asm/ledger
+ReadOnlyPaths=/var/lib/asm/keys /etc/asm
+
+# --- Resource limits -----------------------------------------------------
+MemoryMax=1G
+MemorySwapMax=0
+TasksMax=256
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target
