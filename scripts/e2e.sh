@@ -207,12 +207,13 @@ if [[ -z "${ASM_E2E_BIND_IP:-}" ]]; then
   # e2e target. Adding it as a secondary address on loopback needs no real
   # networking and works identically on a laptop, a container, or CI.
   if ip addr add 192.0.2.1/32 dev lo label lo:e2e >/dev/null 2>&1 || \
+     sudo -n ip addr add 192.0.2.1/32 dev lo label lo:e2e >/dev/null 2>&1 || \
      ip addr show dev lo 2>/dev/null | grep -q '192\.0\.2\.1/32'; then
     ASM_E2E_BIND_IP="192.0.2.1"
   fi
 fi
 BIND_IP="${ASM_E2E_BIND_IP:-}"
-[[ -n "$BIND_IP" ]] || die "no usable non-loopback/non-private IPv4 found and could not provision 192.0.2.1 on lo (needs CAP_NET_ADMIN/root); set ASM_E2E_BIND_IP"
+[[ -n "$BIND_IP" ]] || die "no usable non-loopback/non-private IPv4 found and could not provision 192.0.2.1 on lo (needs CAP_NET_ADMIN, e.g. root or passwordless sudo); set ASM_E2E_BIND_IP"
 is_usable_bind_ip "$BIND_IP" || die "ASM_E2E_BIND_IP=$BIND_IP is not a usable IPv4 address (loopback, link-local, private, multicast, or reserved)"
 
 HTTP_PORT="$(free_port 127.0.0.1)"
