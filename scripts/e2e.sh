@@ -161,18 +161,59 @@ wait_ready() {
   return 1
 }
 
-if [[ -z "${ASM_E2E_BIND_IP:-}" ]]; then
-  ASM_E2E_BIND_IP="$(hostname -I 2>/dev/null | tr ' ' '\n' \
-    | awk '/^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && $0 !~ /^127\./ && $0 !~ /^169\.254\./ {print; exit}' || true)"
-fi
-BIND_IP="${ASM_E2E_BIND_IP:-}"
-[[ -n "$BIND_IP" ]] || die "no non-loopback IPv4 found; set ASM_E2E_BIND_IP"
-python3 - "$BIND_IP" <<'PY' || die "ASM_E2E_BIND_IP=$BIND_IP is not a usable IPv4 address"
+# A usable bind address must be a real (bindable) IPv4 address that the Scope
+# Gate's SSRF hard-deny list will not reject outright: that rules out
+# loopback, link-local, multicast/reserved, AND private RFC1918/CGNAT ranges
+# (10/8, 172.16/12, 192.168/16, 100.64/10) -- the last group is routinely the
+# *only* non-loopback address a container/CI runner has (e.g. a Docker
+# bridge or GitHub Actions' eth0), so it must be excluded explicitly rather
+# than assumed away.
+is_usable_bind_ip() {
+  python3 - "$1" <<'PY'
+# Mirrors internal/scopegate/manifest.go's hardDenyNets (IPv4 subset)
+# exactly -- deliberately NOT Python's broader is_private/is_reserved,
+# which (unlike the Go hard-deny list) also flag RFC 5737 TEST-NET ranges
+# such as 192.0.2.0/24 as non-global, even though the Scope Gate allows them.
 import ipaddress, sys
-ip = ipaddress.IPv4Address(sys.argv[1])
-if ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast or ip.is_reserved:
+HARD_DENY = [ipaddress.ip_network(n) for n in (
+    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
+    "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16",
+    "224.0.0.0/4", "240.0.0.0/4",
+)]
+try:
+    ip = ipaddress.IPv4Address(sys.argv[1])
+except ValueError:
+    raise SystemExit(1)
+if any(ip in n for n in HARD_DENY):
     raise SystemExit(1)
 PY
+}
+
+if [[ -z "${ASM_E2E_BIND_IP:-}" ]]; then
+  for candidate in $(hostname -I 2>/dev/null); do
+    if is_usable_bind_ip "$candidate"; then
+      ASM_E2E_BIND_IP="$candidate"
+      break
+    fi
+  done
+fi
+if [[ -z "${ASM_E2E_BIND_IP:-}" ]]; then
+  # No existing interface has a usable address (the common case in
+  # containers/CI, which typically only have loopback + a private address).
+  # Provision one: 192.0.2.0/24 is RFC 5737 TEST-NET-1 -- reserved for
+  # documentation/testing, never publicly routable, and (unlike the IPv6
+  # documentation range) intentionally NOT in the Scope Gate's hard-deny
+  # list, so it is safe and valid to use as a realistic external-looking
+  # e2e target. Adding it as a secondary address on loopback needs no real
+  # networking and works identically on a laptop, a container, or CI.
+  if ip addr add 192.0.2.1/32 dev lo label lo:e2e >/dev/null 2>&1 || \
+     ip addr show dev lo 2>/dev/null | grep -q '192\.0\.2\.1/32'; then
+    ASM_E2E_BIND_IP="192.0.2.1"
+  fi
+fi
+BIND_IP="${ASM_E2E_BIND_IP:-}"
+[[ -n "$BIND_IP" ]] || die "no usable non-loopback/non-private IPv4 found and could not provision 192.0.2.1 on lo (needs CAP_NET_ADMIN/root); set ASM_E2E_BIND_IP"
+is_usable_bind_ip "$BIND_IP" || die "ASM_E2E_BIND_IP=$BIND_IP is not a usable IPv4 address (loopback, link-local, private, multicast, or reserved)"
 
 HTTP_PORT="$(free_port 127.0.0.1)"
 TARGET_PORT="$(free_port "$BIND_IP")"
