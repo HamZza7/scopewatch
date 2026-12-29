@@ -594,3 +594,5 @@ cd services/llm-annotator && python3 -m llm_annotator.server --socket /run/asm-l
 | `make e2e` | `scripts/e2e.sh`: real `asm-core`/`asm-scopectl`/`asm-ledger-verify` binaries, real Python AST/annotator processes, real target, restart + history replay, offline ledger verification |
 | `make demo` | Builds CLIs and runs signed-manifest → Gate → ledger → correlation demo |
 | `make compose-check` | `docker compose --env-file .env.example config` model validation (no images pulled) |
+ Author
+Maintained by **Mohamed Sharaf** ([@Sharaf-sec](https://github.com/Sharaf-sec))
